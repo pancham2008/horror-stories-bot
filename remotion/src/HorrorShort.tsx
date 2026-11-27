@@ -8,6 +8,13 @@ export interface SceneItem {
   end: number;
 }
 
+export interface CaptionChunk {
+  text: string;
+  start: number;
+  end: number;
+  isTwist?: boolean;
+}
+
 export interface HorrorProps {
   durationSec: number;
   twistStartSec: number;
@@ -16,6 +23,7 @@ export interface HorrorProps {
   twistLine: string;
   brandTag: string;
   scenes: SceneItem[];
+  captions?: CaptionChunk[];
 }
 
 export const HorrorShort: React.FC<HorrorProps> = ({
@@ -26,25 +34,50 @@ export const HorrorShort: React.FC<HorrorProps> = ({
   twistLine,
   brandTag,
   scenes,
+  captions = [],
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const t = frame / fps;
 
   const isTwist = t >= twistStartSec;
-  let activeIdx = scenes.findIndex((s) => t >= s.start && t < s.end);
-  if (activeIdx === -1) activeIdx = Math.max(0, scenes.length - 1);
+
+  // Zero-flash scene resolver: always holds the latest started scene (NEVER flashes the final scene on pauses!)
+  let activeIdx = 0;
+  for (let i = 0; i < scenes.length; i++) {
+    if (t >= scenes[i].start) {
+      activeIdx = i;
+    }
+  }
   const active = scenes[activeIdx] || { img: "art/scene_1.jpg", caption: hookText, start: 0, end: durationSec };
 
   const localDur = Math.max(1, active.end - active.start);
-  const progress = Math.min(1, Math.max(0, (t - active.start) / localDur));
-  const scale = activeIdx % 2 === 0 ? interpolate(progress, [0, 1], [1.04, 1.15]) : interpolate(progress, [0, 1], [1.15, 1.04]);
-  const flicker = isTwist ? 0.88 + 0.12 * Math.sin(frame * 1.4) : 0.96 + 0.04 * Math.sin(frame * 0.25);
+  const elapsed = Math.max(0, t - active.start);
+  const progress = Math.min(1, elapsed / localDur);
 
-  const displayCaption = isTwist ? twistLine : t < (scenes[0]?.start || 3.2) ? hookText : active.caption;
+  // Smooth alternating Ken Burns zoom + subtle dark cinema dip on scene cuts
+  const scale = activeIdx % 2 === 0 ? interpolate(progress, [0, 1], [1.03, 1.14]) : interpolate(progress, [0, 1], [1.14, 1.03]);
+  const cutDip = activeIdx > 0 && elapsed < 0.28 ? interpolate(elapsed, [0, 0.28], [0.22, 1.0]) : 1.0;
+  const flicker = (isTwist ? 0.88 + 0.12 * Math.sin(frame * 1.4) : 0.96 + 0.04 * Math.sin(frame * 0.25)) * cutDip;
+
+  // Live word-chunk caption lookup (synced to spoken audio)
+  let currentCaption = isTwist ? twistLine : hookText;
+  let captionElapsed = 0.2;
+  if (captions.length > 0) {
+    let cIdx = 0;
+    for (let i = 0; i < captions.length; i++) {
+      if (t >= captions[i].start) cIdx = i;
+    }
+    const c = captions[cIdx];
+    if (c) {
+      currentCaption = c.text;
+      captionElapsed = Math.max(0, t - c.start);
+    }
+  }
+  const popScale = interpolate(Math.min(0.14, captionElapsed), [0, 0.14], [0.94, 1.0]);
 
   return (
-    <AbsoluteFill style={{ backgroundColor: "#050305", fontFamily: "DejaVu Sans, sans-serif", overflow: "hidden" }}>
+    <AbsoluteFill style={{ backgroundColor: "#040204", fontFamily: "DejaVu Sans, sans-serif", overflow: "hidden" }}>
       <Audio src={staticFile(audioUrl)} />
       <AbsoluteFill style={{ opacity: flicker }}>
         <Img
@@ -54,17 +87,17 @@ export const HorrorShort: React.FC<HorrorProps> = ({
             height: "100%",
             objectFit: "cover",
             transform: `scale(${scale})`,
-            filter: isTwist ? "contrast(1.22) saturate(0.75) brightness(0.78)" : "contrast(1.12) saturate(0.85) brightness(0.82)",
+            filter: isTwist ? "contrast(1.24) saturate(0.72) brightness(0.76)" : "contrast(1.12) saturate(0.85) brightness(0.84)",
           }}
         />
       </AbsoluteFill>
 
-      {/* Dark Crimson Vignette */}
+      {/* Moody Crimson-Black Vignette */}
       <AbsoluteFill
         style={{
           background: isTwist
-            ? "radial-gradient(circle, rgba(25,0,4,0.18) 25%, rgba(0,0,0,0.92) 100%)"
-            : "radial-gradient(circle, rgba(0,0,0,0.12) 35%, rgba(0,0,0,0.88) 100%)",
+            ? "radial-gradient(circle, rgba(28,0,5,0.16) 24%, rgba(0,0,0,0.92) 100%)"
+            : "radial-gradient(circle, rgba(0,0,0,0.10) 35%, rgba(0,0,0,0.86) 100%)",
         }}
       />
 
@@ -78,7 +111,7 @@ export const HorrorShort: React.FC<HorrorProps> = ({
           letterSpacing: 6,
           fontSize: 26,
           fontWeight: 700,
-          color: "rgba(220, 45, 55, 0.88)",
+          color: "rgba(225, 45, 55, 0.88)",
           textTransform: "uppercase",
           textShadow: "0 2px 14px rgba(0,0,0,0.95)",
         }}
@@ -86,36 +119,37 @@ export const HorrorShort: React.FC<HorrorProps> = ({
         {brandTag}
       </div>
 
-      {/* Center-Lower High-Contrast Horror Captions */}
+      {/* Live Spoken Word-Synced Horror Captions */}
       <div
         style={{
           position: "absolute",
-          bottom: 330,
-          left: 64,
-          right: 64,
+          bottom: 340,
+          left: 56,
+          right: 56,
           textAlign: "center",
-          padding: "24px 28px",
+          transform: `scale(${popScale})`,
+          padding: "22px 28px",
           borderRadius: 18,
-          backgroundColor: isTwist ? "rgba(95, 8, 16, 0.72)" : "rgba(8, 6, 10, 0.68)",
-          border: isTwist ? "2px solid rgba(255, 70, 80, 0.65)" : "1px solid rgba(255,255,255,0.16)",
-          boxShadow: "0 14px 40px rgba(0,0,0,0.75)",
+          backgroundColor: isTwist ? "rgba(105, 8, 16, 0.78)" : "rgba(6, 5, 9, 0.72)",
+          border: isTwist ? "2px solid rgba(255, 72, 82, 0.75)" : "1px solid rgba(255,255,255,0.16)",
+          boxShadow: "0 14px 40px rgba(0,0,0,0.80)",
         }}
       >
         <div
           style={{
-            color: isTwist ? "#FFE8EA" : "#F8F8FA",
-            fontSize: isTwist ? 52 : 48,
-            fontWeight: 800,
-            lineHeight: 1.24,
-            textShadow: "0 4px 16px rgba(0,0,0,0.95)",
+            color: isTwist ? "#FFE8EA" : "#FFFFFF",
+            fontSize: isTwist ? 54 : 52,
+            fontWeight: 900,
+            lineHeight: 1.22,
+            textShadow: "0 4px 18px rgba(0,0,0,0.95)",
           }}
         >
-          {displayCaption}
+          {currentCaption}
         </div>
       </div>
 
       {/* Bottom Progress Bar */}
-      <div style={{ position: "absolute", bottom: 0, left: 0, height: 8, width: `${Math.min(100, (t / Math.max(1, durationSec)) * 100)}%`, backgroundColor: "#C81D25" }} />
+      <div style={{ position: "absolute", bottom: 0, left: 0, height: 8, width: `${Math.min(100, (t / Math.max(1, durationSec)) * 100)}%`, backgroundColor: "#D11D27" }} />
     </AbsoluteFill>
   );
 };
