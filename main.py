@@ -1,4 +1,4 @@
-"""The Pancham — Autonomous Psychological Horror YouTube Shorts Factory (1/Day Anti-Throttle)."""
+"""The Pancham v2 — Autonomous Psychological Horror YouTube Shorts Factory (Zero-Flash + Live Captions + Twist SFX)."""
 
 from __future__ import annotations
 
@@ -8,17 +8,80 @@ import os
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from src.generate_art import generate_horror_frames
 from src.generate_script import generate_horror_story
 from src.generate_voice import generate_horror_voiceover
 from src.notify_telegram import _post_telegram, send_failure_alert
 from src.render_video import render_horror_video
+from src.reply_comments import auto_reply_recent_comments
 from src.upload_youtube import upload_short
 from src.utils import atomic_write_json, get_logger, safe_read_json
 
 logger = get_logger("main")
 REPO_ROOT = Path(__file__).resolve().parent
+
+
+def build_zero_gap_scenes(
+    scenes: list[dict[str, Any]],
+    img_paths: list[str],
+    timings: list[dict[str, float]],
+    total_duration: float,
+) -> list[dict[str, Any]]:
+    """Build contiguous [start, end] scene intervals with ZERO millisecond gaps (eliminates mid-pause scene flashing)."""
+    payload: list[dict[str, Any]] = []
+    for idx, s in enumerate(scenes):
+        t_seg = timings[idx + 1] if (idx + 1) < len(timings) else {"start": idx * 5.5, "end": (idx + 1) * 5.5}
+        payload.append(
+            {
+                "img": img_paths[idx],
+                "caption": s.get("caption") or s["narration"][:60],
+                "start": float(t_seg["start"]),
+                "end": float(t_seg["end"]),
+            }
+        )
+    if payload:
+        payload[0]["start"] = 0.0
+        for i in range(len(payload) - 1):
+            # Stretch each scene seamlessly to the next scene's exact start
+            payload[i]["end"] = payload[i + 1]["start"]
+        payload[-1]["end"] = float(total_duration)
+    return payload
+
+
+def build_synced_caption_chunks(
+    segments: list[str],
+    timings: list[dict[str, float]],
+    words_per_chunk: int = 4,
+) -> list[dict[str, Any]]:
+    """Split every spoken segment into punchy 3-4 word live captions timed across the spoken audio."""
+    chunks: list[dict[str, Any]] = []
+    last_idx = len(segments) - 1
+    for i, text in enumerate(segments):
+        if i >= len(timings):
+            break
+        words = [w for w in str(text or "").split() if w]
+        if not words:
+            continue
+        seg_start = float(timings[i]["start"])
+        seg_dur = max(0.6, float(timings[i]["duration"]))
+        groups = [" ".join(words[k : k + words_per_chunk]) for k in range(0, len(words), words_per_chunk)]
+        total_chars = max(1, sum(len(g) for g in groups))
+        cursor = seg_start
+        for g_idx, g in enumerate(groups):
+            share = seg_dur * (len(g) / total_chars)
+            end_t = seg_start + seg_dur if g_idx == len(groups) - 1 else cursor + share
+            chunks.append(
+                {
+                    "text": g,
+                    "start": round(cursor, 2),
+                    "end": round(end_t, 2),
+                    "isTwist": i == last_idx,
+                }
+            )
+            cursor = end_t
+    return chunks
 
 
 def run_pipeline(dry_run: bool = False) -> None:
@@ -30,8 +93,15 @@ def run_pipeline(dry_run: bool = False) -> None:
     if not isinstance(history, list):
         history = []
 
-    stage = "script"
+    stage = "comments"
     try:
+        if not dry_run and history:
+            try:
+                auto_reply_recent_comments(history, REPO_ROOT / "replied_comments.json", max_replies_per_run=6, enabled=True)
+            except Exception as c_exc:
+                logger.warning("Comment auto-reply skipped: %s", c_exc)
+
+        stage = "script"
         story = generate_horror_story(used_topics)
         scenes = story["scenes"]
 
@@ -41,9 +111,9 @@ def run_pipeline(dry_run: bool = False) -> None:
         voice_meta = generate_horror_voiceover(
             segments=segments,
             mp3_path=audio_out,
-            voice=cfg.get("voice", "en-US-ChristopherNeural"),
-            rate=cfg.get("voice_rate", "-9%"),
-            pitch=cfg.get("voice_pitch", "-4Hz"),
+            voice=cfg.get("voice", "en-US-BrianMultilingualNeural"),
+            rate=cfg.get("voice_rate", "-5%"),
+            pitch="+0Hz",
         )
 
         stage = "horror_art"
@@ -51,20 +121,8 @@ def run_pipeline(dry_run: bool = False) -> None:
         img_paths = generate_horror_frames([s["image_prompt"] for s in scenes], art_dir)
 
         timings = voice_meta["timings"]
-        scenes_payload = []
-        for idx, s in enumerate(scenes):
-            t_seg = timings[idx + 1] if (idx + 1) < len(timings) else {"start": idx * 6.0, "end": (idx + 1) * 6.0}
-            scenes_payload.append(
-                {
-                    "img": img_paths[idx],
-                    "caption": s.get("caption") or s["narration"][:65],
-                    "start": t_seg["start"],
-                    "end": t_seg["end"],
-                }
-            )
-        if scenes_payload:
-            scenes_payload[0]["start"] = 0.0
-            scenes_payload[-1]["end"] = voice_meta["durationSec"]
+        scenes_payload = build_zero_gap_scenes(scenes, img_paths, timings, voice_meta["durationSec"])
+        captions_payload = build_synced_caption_chunks(segments, timings, words_per_chunk=4)
 
         stage = "render"
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -76,6 +134,7 @@ def run_pipeline(dry_run: bool = False) -> None:
             hook_text=story["hook"],
             twist_line=story["twist_line"],
             scenes_payload=scenes_payload,
+            captions_payload=captions_payload,
             brand_tag=cfg.get("brand_tag", "@ThePancham"),
             output_mp4=output_mp4,
             bgm_volume=float(cfg.get("bgm_volume", 0.20)),
@@ -84,9 +143,9 @@ def run_pipeline(dry_run: bool = False) -> None:
         if dry_run:
             logger.info("DRY RUN complete: %s", output_mp4)
             _post_telegram(
-                f"🧪 The Pancham DRY-RUN Ready!\n"
+                f"🧪 The Pancham v2 DRY-RUN Ready!\n"
                 f"Title: {story['title']}\n"
-                f"Duration: {voice_meta['durationSec']}s\n"
+                f"Duration: {voice_meta['durationSec']}s | Captions: {len(captions_payload)} chunks\n"
                 f"Check GitHub Artifacts -> horror-short-preview"
             )
             return
