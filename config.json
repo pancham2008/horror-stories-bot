@@ -1,0 +1,20 @@
+{
+  "channel_name": "The Pancham",
+  "brand_tag": "@ThePancham",
+  "language": "en-US",
+  "target_duration_sec": 48,
+  "scenes_per_short": 6,
+  "voice": "en-US-ChristopherNeural",
+  "voice_rate": "-9%",
+  "voice_pitch": "-4Hz",
+  "bgm_volume": 0.2,
+  "unlisted_wait_minutes": 10,
+  "contains_synthetic_media": false,
+  "pillars": [
+    "perception_glitch",
+    "midnight_rules",
+    "liminal_encounters",
+    "found_audio_logs",
+    "two_twist_micro_horror"
+  ]
+}
