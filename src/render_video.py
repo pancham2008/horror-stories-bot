@@ -44,7 +44,7 @@ def _probe_audio_duration(audio_path: Path) -> float:
         return 0.0
 
 
-def build_twist_boom_sfx(duration: float, twist_sec: float, out_wav: Path, sr: int = 22050) -> Path:
+def build_twist_boom_sfx(duration: float, twist_sec: float, out_wav: Path, sr: int = 22050, cut_times: list[float] | None = None) -> Path:
     """Subtle deep cinematic sub-bass tension boom placed right on the final plot twist."""
     n = int((duration + 1.0) * sr)
     buf = np.zeros(n, dtype=np.float32)
@@ -54,6 +54,15 @@ def build_twist_boom_sfx(duration: float, twist_sec: float, out_wav: Path, sr: i
         bt = np.linspace(0.0, 1.8, boom_len, endpoint=False, dtype=np.float32)
         boom = 0.85 * np.sin(2.0 * np.pi * (68.0 - 28.0 * bt / 1.8) * bt) * np.exp(-2.4 * bt)
         buf[idx : idx + boom_len] += boom
+    # Skill #4 Pattern Interrupt: subtle low horror thump on scene transitions
+    thump_len = int(0.24 * sr)
+    tt = np.linspace(0.0, 0.24, thump_len, endpoint=False, dtype=np.float32)
+    thump = 0.28 * np.sin(2.0 * np.pi * (95.0 - 45.0 * tt / 0.24) * tt) * np.exp(-9.0 * tt)
+    for ct in (cut_times or []):
+        if 0.6 < ct < max(0.7, twist_sec - 0.5):
+            c_idx = int(max(0.0, ct - 0.04) * sr)
+            if c_idx + thump_len < n:
+                buf[c_idx : c_idx + thump_len] += thump
     with wave.open(str(out_wav), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
@@ -166,7 +175,7 @@ def render_horror_video(
         tmp_sfx = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
         tmp_sfx.close()
         try:
-            build_twist_boom_sfx(duration_sec, twist_start_sec, Path(tmp_sfx.name))
+            build_twist_boom_sfx(duration_sec, twist_start_sec, Path(tmp_sfx.name), cut_times=[float(s.get('start', 0.0)) for s in scenes_payload[1:]])
             track_dur = _probe_audio_duration(custom_bgm)
             offset = round(random.uniform(8.0, track_dur - duration_sec - 5.0), 2) if track_dur > duration_sec + 18.0 else 0.0
             _mix_audio_with_sfx(audio_path, custom_bgm, Path(tmp_sfx.name), mixed_audio, duration_sec, min(bgm_volume, 0.17), offset)
