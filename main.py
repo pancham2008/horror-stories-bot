@@ -1,4 +1,4 @@
-"""The Pancham v2 — Autonomous Psychological Horror YouTube Shorts Factory (Zero-Flash + Live Captions + Twist SFX)."""
+"""The Pancham v3 — 9-Skill + Kallaway Storytelling Psychological Horror Shorts Factory."""
 
 from __future__ import annotations
 
@@ -16,8 +16,9 @@ from src.generate_voice import generate_horror_voiceover
 from src.notify_telegram import _post_telegram, send_failure_alert
 from src.render_video import render_horror_video
 from src.reply_comments import auto_reply_recent_comments
-from src.upload_youtube import upload_short
+from src.upload_youtube import get_authenticated_service, upload_short
 from src.utils import atomic_write_json, get_logger, safe_read_json
+from src.viral_growth_agent import optimize_viral_triggers
 
 logger = get_logger("main")
 REPO_ROOT = Path(__file__).resolve().parent
@@ -29,33 +30,19 @@ def build_zero_gap_scenes(
     timings: list[dict[str, float]],
     total_duration: float,
 ) -> list[dict[str, Any]]:
-    """Build contiguous [start, end] scene intervals with ZERO millisecond gaps (eliminates mid-pause scene flashing)."""
     payload: list[dict[str, Any]] = []
     for idx, s in enumerate(scenes):
         t_seg = timings[idx + 1] if (idx + 1) < len(timings) else {"start": idx * 5.5, "end": (idx + 1) * 5.5}
-        payload.append(
-            {
-                "img": img_paths[idx],
-                "caption": s.get("caption") or s["narration"][:60],
-                "start": float(t_seg["start"]),
-                "end": float(t_seg["end"]),
-            }
-        )
+        payload.append({"img": img_paths[idx], "caption": s.get("caption") or s["narration"][:60], "start": float(t_seg["start"]), "end": float(t_seg["end"])})
     if payload:
         payload[0]["start"] = 0.0
         for i in range(len(payload) - 1):
-            # Stretch each scene seamlessly to the next scene's exact start
             payload[i]["end"] = payload[i + 1]["start"]
         payload[-1]["end"] = float(total_duration)
     return payload
 
 
-def build_synced_caption_chunks(
-    segments: list[str],
-    timings: list[dict[str, float]],
-    words_per_chunk: int = 4,
-) -> list[dict[str, Any]]:
-    """Split every spoken segment into punchy 3-4 word live captions timed across the spoken audio."""
+def build_synced_caption_chunks(segments: list[str], timings: list[dict[str, float]], words_per_chunk: int = 4) -> list[dict[str, Any]]:
     chunks: list[dict[str, Any]] = []
     last_idx = len(segments) - 1
     for i, text in enumerate(segments):
@@ -72,16 +59,38 @@ def build_synced_caption_chunks(
         for g_idx, g in enumerate(groups):
             share = seg_dur * (len(g) / total_chars)
             end_t = seg_start + seg_dur if g_idx == len(groups) - 1 else cursor + share
-            chunks.append(
-                {
-                    "text": g,
-                    "start": round(cursor, 2),
-                    "end": round(end_t, 2),
-                    "isTwist": i == last_idx,
-                }
-            )
+            chunks.append({"text": g, "start": round(cursor, 2), "end": round(end_t, 2), "isTwist": i == last_idx})
             cursor = end_t
     return chunks
+
+
+def _refresh_history_views(history: list[dict[str, Any]]) -> None:
+    ids = [str(h.get("video_id", "")).strip() for h in history[-20:] if h.get("video_id")]
+    if not ids:
+        return
+    try:
+        yt = get_authenticated_service()
+        resp = yt.videos().list(part="statistics", id=",".join(ids)).execute()
+        stats = {item["id"]: int((item.get("statistics") or {}).get("viewCount", 0)) for item in resp.get("items", [])}
+        for h in history:
+            if h.get("video_id") in stats:
+                h["views"] = stats[h["video_id"]]
+    except Exception as exc:
+        logger.warning("View stats sync skipped: %s", exc)
+
+
+def _post_first_engagement_comment(video_id: str, comment_text: str) -> None:
+    if not video_id or not comment_text.strip():
+        return
+    try:
+        yt = get_authenticated_service()
+        yt.commentThreads().insert(
+            part="snippet",
+            body={"snippet": {"videoId": video_id, "topLevelComment": {"snippet": {"textOriginal": comment_text.strip()}}}},
+        ).execute()
+        logger.info("Posted eerie first comment on %s", video_id)
+    except Exception as exc:
+        logger.warning("First comment skipped: %s", exc)
 
 
 def run_pipeline(dry_run: bool = False) -> None:
@@ -93,20 +102,33 @@ def run_pipeline(dry_run: bool = False) -> None:
     if not isinstance(history, list):
         history = []
 
-    stage = "comments"
+    stage = "analytics_and_comments"
     try:
         if not dry_run and history:
+            _refresh_history_views(history)
             try:
                 auto_reply_recent_comments(history, REPO_ROOT / "replied_comments.json", max_replies_per_run=6, enabled=True)
             except Exception as c_exc:
                 logger.warning("Comment auto-reply skipped: %s", c_exc)
 
         stage = "script"
-        story = generate_horror_story(used_topics)
+        story = generate_horror_story(used_topics, history=history)
         scenes = story["scenes"]
 
+        stage = "viral_growth_audit"
+        growth = optimize_viral_triggers(
+            niche="horror",
+            title=story["title"],
+            hook=story["hook"],
+            script_summary=" ".join(s["narration"] for s in scenes),
+            ending_line=story.get("twist_line", ""),
+        )
+        hook_text = growth.get("upgraded_hook") or story["hook"]
+        twist_line = story.get("twist_line", "")
+        pinned_comment = story.get("pinned_comment") or growth.get("pinned_comment", "")
+
         stage = "voiceover"
-        segments = [story["hook"]] + [s["narration"] for s in scenes] + [story["twist_line"]]
+        segments = [hook_text] + [s["narration"] for s in scenes] + [twist_line]
         audio_out = REPO_ROOT / "output" / "narration.mp3"
         voice_meta = generate_horror_voiceover(
             segments=segments,
@@ -131,8 +153,8 @@ def run_pipeline(dry_run: bool = False) -> None:
             audio_path=audio_out,
             duration_sec=voice_meta["durationSec"],
             twist_start_sec=voice_meta["twistStartSec"],
-            hook_text=story["hook"],
-            twist_line=story["twist_line"],
+            hook_text=hook_text,
+            twist_line=twist_line,
             scenes_payload=scenes_payload,
             captions_payload=captions_payload,
             brand_tag=cfg.get("brand_tag", "@ThePancham"),
@@ -143,10 +165,9 @@ def run_pipeline(dry_run: bool = False) -> None:
         if dry_run:
             logger.info("DRY RUN complete: %s", output_mp4)
             _post_telegram(
-                f"🧪 The Pancham v2 DRY-RUN Ready!\n"
+                f"🧪 The Pancham v3 (9-Skill) DRY-RUN Ready!\n"
                 f"Title: {story['title']}\n"
-                f"Duration: {voice_meta['durationSec']}s | Captions: {len(captions_payload)} chunks\n"
-                f"Check GitHub Artifacts -> horror-short-preview"
+                f"Growth Score: {growth['viral_score']}/100 | Duration: {voice_meta['durationSec']}s"
             )
             return
 
@@ -169,26 +190,14 @@ def run_pipeline(dry_run: bool = False) -> None:
         )
         video_id = res.get("video_id", "")
         video_url = res.get("url") or (f"https://www.youtube.com/shorts/{video_id}" if video_id else "")
+        _post_first_engagement_comment(video_id, pinned_comment)
 
         used_topics.append(slug)
-        history.append(
-            {
-                "video_id": video_id,
-                "title": story["title"],
-                "pillar": story.get("pillar"),
-                "topic": slug,
-                "published_at": datetime.now(timezone.utc).isoformat(),
-            }
-        )
+        history.append({"video_id": video_id, "title": story["title"], "pillar": story.get("pillar"), "topic": slug, "views": 0, "published_at": datetime.now(timezone.utc).isoformat()})
         atomic_write_json(REPO_ROOT / "used_topics.json", used_topics[-200:], create_backup=False)
         atomic_write_json(REPO_ROOT / "video_history.json", history[-200:], create_backup=False)
 
-        _post_telegram(
-            f"🩸 The Pancham Horror Short LIVE!\n"
-            f"Title: {story['title']}\n"
-            f"Pillar: {story.get('pillar')}\n"
-            f"Link: {video_url}"
-        )
+        _post_telegram(f"🩸 The Pancham (9-Skill) LIVE!\nTitle: {story['title']}\nScore: {growth['viral_score']}/100\nLink: {video_url}")
     except Exception as exc:
         logger.error("Pipeline failed at '%s': %s", stage, exc)
         logger.debug(traceback.format_exc())
