@@ -38,6 +38,8 @@ export const HorrorShort: React.FC<HorrorProps> = ({
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const punchFrame = Math.round(fps * 3.0);
+  const punchBump = interpolate(frame, [punchFrame - 5, punchFrame, punchFrame + 12], [0, 0.04, 0.0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   const t = frame / fps;
 
   const isTwist = t >= twistStartSec;
@@ -86,7 +88,7 @@ export const HorrorShort: React.FC<HorrorProps> = ({
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            transform: `scale(${scale})`,
+            transform: `scale(${scale + punchBump})`,
             filter: isTwist ? "contrast(1.24) saturate(0.72) brightness(0.76)" : "contrast(1.12) saturate(0.85) brightness(0.84)",
           }}
         />
