@@ -15,10 +15,9 @@ from src.utils import get_logger
 logger = get_logger("horror_voice")
 
 NATURAL_HORROR_VOICES = [
-    ("en-US-BrianMultilingualNeural", "-5%", "+0Hz"),
-    ("en-US-AndrewMultilingualNeural", "-6%", "+0Hz"),
-    ("en-US-ChristopherNeural", "-6%", "+0Hz"),
-    ("en-US-GuyNeural", "-5%", "+0Hz"),
+    ("en-US-ChristopherNeural", "-6%", "-2Hz"),
+    ("en-US-GuyNeural", "-5%", "-1Hz"),
+    ("en-US-SteffanNeural", "-5%", "+0Hz"),
 ]
 
 
@@ -108,7 +107,7 @@ def _choose_pause_sec(seg_idx: int, total_segs: int, text: str) -> float:
 def generate_horror_voiceover(
     segments: list[str],
     mp3_path: Path,
-    voice: str = "en-US-BrianMultilingualNeural",
+    voice: str = "en-US-ChristopherNeural",
     rate: str = "-5%",
     pitch: str = "+0Hz",
 ) -> dict[str, Any]:
