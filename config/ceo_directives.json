@@ -1,12 +1,12 @@
 {
   "schema_version": "6.0.0-radar-bridge",
-  "updated_utc": "2026-12-04T11:01:08Z",
+  "updated_utc": "2026-12-05T11:00:53Z",
   "channel": "ThePancham",
   "confidence": 0.5,
   "confidence_reason": "very small sample (<3 videos)",
   "latest_verdict": "NORMAL",
-  "latest_views": 122,
-  "avg_views": 2633.0,
+  "latest_views": 161,
+  "avg_views": 2675.0,
   "winner_hooks": [],
   "avoid_lessons": [],
   "radar_opportunity": {
@@ -15,16 +15,16 @@
     "top_outliers": [
       {
         "title": "5 Disturbing TRUE Road Trip Horror Stories",
-        "views": 969981,
-        "views_per_hour": 2442.7,
-        "outlier_multiplier": 7.85,
+        "views": 977983,
+        "views_per_hour": 2322.4,
+        "outlier_multiplier": 103.1,
         "source_handle": "@MrNightmare"
       },
       {
         "title": "3 Scary TRUE Home Alone Horror Stories",
-        "views": 932044,
-        "views_per_hour": 1805.2,
-        "outlier_multiplier": 7.55,
+        "views": 935468,
+        "views_per_hour": 1731.4,
+        "outlier_multiplier": 98.62,
         "source_handle": "@MrNightmare"
       }
     ],
